@@ -835,8 +835,22 @@ private fun DesignStageScreen(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(if (selected) Color.White else StudioCharcoalCard)
-                        .border(0.75.dp, if (selected) Color.White else StudioCharcoalBorder, CircleShape)
+                        .background(
+                            when {
+                                selected && t == IslandTheme.LIQUID_GLASS -> Color(0xFFE0F2FE)
+                                selected -> Color.White
+                                else -> StudioCharcoalCard
+                            }
+                        )
+                        .border(
+                            0.75.dp,
+                            when {
+                                selected && t == IslandTheme.LIQUID_GLASS -> Color(0xFF7DD3FC)
+                                selected -> Color.White
+                                else -> StudioCharcoalBorder
+                            },
+                            CircleShape
+                        )
                         .clickable { config.theme = t }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
@@ -850,7 +864,14 @@ private fun DesignStageScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = appearance.theme.tagline,
+            color = if (appearance.theme == IslandTheme.LIQUID_GLASS) Color(0xFFBAE6FD) else DarkMuted,
+            fontSize = 11.5.sp
+        )
+
+        Spacer(Modifier.height(12.dp))
 
         // Procedural Emerald + Peach Wave Graphic wrapping Live Interactive Preview
         EmeraldAuroraWaveStage(

@@ -514,6 +514,7 @@ fun MediaProgressScrubber(
 fun DetachedMinimalBubble(
     activity: IslandActivity,
     isScreenOn: Boolean,
+    isLiquidGlass: Boolean = false,
     onClick: () -> Unit
 ) {
     val targetAccent = activity.content.accentColorArgb?.let { Color(it) } ?: when (activity.kind) {
@@ -531,13 +532,38 @@ fun DetachedMinimalBubble(
         label = "detachedAccent"
     )
 
-    Box(
-        modifier = Modifier
+    val bubbleModifier = if (isLiquidGlass) {
+        Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(Color(0xD2202A3A), Color(0xC20D121B))
+                )
+            )
+            .border(
+                width = 0.9.dp,
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.72f),
+                        accent.copy(alpha = 0.36f),
+                        Color(0xFFBAE6FD).copy(alpha = 0.44f)
+                    )
+                ),
+                shape = CircleShape
+            )
+            .clickable { onClick() }
+    } else {
+        Modifier
             .size(32.dp)
             .clip(CircleShape)
             .background(Color.Black)
             .border(0.85.dp, accent.copy(alpha = 0.44f), CircleShape)
-            .clickable { onClick() },
+            .clickable { onClick() }
+    }
+
+    Box(
+        modifier = bubbleModifier,
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(

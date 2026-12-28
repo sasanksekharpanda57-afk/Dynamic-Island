@@ -1,6 +1,7 @@
 package com.harshit.dynamicisland.ui
 
 import android.graphics.Bitmap
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -10,7 +11,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -133,8 +139,14 @@ import com.harshit.dynamicisland.ui.cards.groupConsecutiveSenderRuns
 import com.harshit.dynamicisland.ui.components.DetachedMinimalBubble
 import com.harshit.dynamicisland.ui.components.GlowModeBackdrop
 import com.harshit.dynamicisland.ui.components.IslandCarouselDots
+import com.harshit.dynamicisland.ui.components.LiquidGlassBrushCache
+import com.harshit.dynamicisland.ui.components.LiquidGlassPhysics
+import com.harshit.dynamicisland.ui.components.LiquidGlassRenderEffectHolder
+import com.harshit.dynamicisland.ui.components.drawLiquidGlassFallbackRipple
+import com.harshit.dynamicisland.ui.components.drawLiquidGlassSurfaceLayers
 import com.harshit.dynamicisland.ui.components.launchActivityApp
 import com.harshit.dynamicisland.ui.components.performIslandHaptic
+import com.harshit.dynamicisland.ui.components.rememberLiquidGlassRenderEffectHolder
 import com.harshit.dynamicisland.ui.components.rememberSafeImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -753,12 +765,49 @@ fun DynamicIslandEngineView(
             expandedTouchNormState.value = null
         }
     }
+    val isLiquidGlass = appearance.theme == IslandTheme.LIQUID_GLASS
+    val liquidGlassEffectHolder = rememberLiquidGlassRenderEffectHolder(enabled = isLiquidGlass)
+    val liquidGlassBrushCache = remember { LiquidGlassBrushCache() }
+    val liquidAgslActiveFlag = remember {
+        object {
+            var active = false
+        }
+    }
+    val liquidRippleTouchNormState = remember { mutableStateOf(Offset(0.5f, 0.5f)) }
+    val liquidRippleProgress = remember { Animatable(1f) }
+    var liquidRippleTrigger by remember { mutableIntStateOf(0) }
+    var prevExternalPressed by remember { mutableStateOf(externalPressed) }
+    LaunchedEffect(externalPressed, externalTouchNorm, isLiquidGlass) {
+        if (externalPressed && !prevExternalPressed && isLiquidGlass) {
+            externalTouchNorm?.let {
+                liquidRippleTouchNormState.value = Offset(it.x.coerceIn(0f, 1f), it.y.coerceIn(0f, 1f))
+            } ?: run {
+                liquidRippleTouchNormState.value = Offset(0.5f, 0.5f)
+            }
+            liquidRippleTrigger += 1
+        }
+        prevExternalPressed = externalPressed
+    }
+    LaunchedEffect(liquidRippleTrigger, isLiquidGlass, isHardwareScreenOn, animatorScale) {
+        if (isLiquidGlass && liquidRippleTrigger > 0 && isHardwareScreenOn && animatorScale > 0f) {
+            liquidRippleProgress.snapTo(0f)
+            liquidRippleProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
+            )
+        } else {
+            liquidRippleProgress.snapTo(1f)
+        }
+    }
+
     val holdChargeState = animateFloatAsState(
         targetValue = if (isHoldTracking && !isAnySpecialOpen && targetVisible) 1f else 0f,
-        animationSpec = if (isHardwareScreenOn && animatorScale > 0f) {
-            tween(durationMillis = if (isHoldTracking) 185 else 130, easing = FastOutSlowInEasing)
-        } else {
+        animationSpec = if (!isHardwareScreenOn || animatorScale <= 0f) {
             snap()
+        } else if (isLiquidGlass) {
+            LiquidGlassPhysics.holdCharge()
+        } else {
+            tween(durationMillis = if (isHoldTracking) 185 else 130, easing = FastOutSlowInEasing)
         },
         label = "holdChargeGlow"
     )
@@ -770,6 +819,35 @@ fun DynamicIslandEngineView(
     }
     val galaxyRimStroke = remember(density) { Stroke(width = 1.6f * density) }
     val effectiveExpanded = isAnySpecialOpen || (primaryActivity != null && uiMode == UiMode.EXPANDED)
+
+    // Battery safety: ambient shimmer ONLY ticks while Liquid Glass is actively engaged and screen is on
+    val isLiquidMediaPlaying = primaryActivity?.kind == ActivityKind.MEDIA && primaryActivity.content.isPlaying
+    val isLiquidShimmerActive = isLiquidGlass &&
+        isScreenOn &&
+        isHardwareScreenOn &&
+        animatorScale > 0f &&
+        (isAnySpecialOpen ||
+            effectiveExpanded ||
+            isLiquidMediaPlaying ||
+            (primaryActivity != null && primaryActivity.kind != ActivityKind.MEDIA) ||
+            isTouchedDown ||
+            externalPressed ||
+            isHoldTracking)
+    val liquidShimmerPhaseState = if (isLiquidShimmerActive) {
+        val shimmerTransition = rememberInfiniteTransition(label = "liquidGlassShimmer")
+        shimmerTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 4800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "liquidGlassShimmerPhase"
+        )
+    } else {
+        remember { mutableFloatStateOf(-1f) }
+    }
+
     val isPrivacyRedacted = isDeviceLocked && appearance.hideSensitiveOnLockScreen
     val isCallEndedPill = primaryActivity?.kind == ActivityKind.CALL &&
         primaryActivity.content.callPayload?.callState == CallState.ENDED
@@ -825,7 +903,7 @@ fun DynamicIslandEngineView(
             var activityId = primaryActivity?.id ?: "IDLE"
         }
     }
-    LaunchedEffect(targetWidth, targetHeight, targetRadius, shiftXDp, animatorScale, isHardwareScreenOn) {
+    LaunchedEffect(targetWidth, targetHeight, targetRadius, shiftXDp, animatorScale, isHardwareScreenOn, isLiquidGlass) {
         val isIdleNow = primaryActivity == null && !isAnySpecialOpen
         val curIdNow = primaryActivity?.id ?: "IDLE"
         if (animatorScale <= 0f || !isHardwareScreenOn) {
@@ -848,23 +926,39 @@ fun DynamicIslandEngineView(
         prevLayoutSpec.activityId = curIdNow
 
         val bouncy = appearance.bounceEnabled
-        val widthSpec = when {
-            !bouncy -> spring<Float>(dampingRatio = 0.92f, stiffness = 540f)
-            isExpanding -> spring<Float>(dampingRatio = 0.78f, stiffness = 460f)
-            isCollapsing -> spring<Float>(dampingRatio = 0.84f, stiffness = 520f)
-            isDismissToIdle -> spring<Float>(dampingRatio = 0.86f, stiffness = 500f)
-            isSwitch -> spring<Float>(dampingRatio = 0.86f, stiffness = 480f)
-            else -> spring<Float>(dampingRatio = 0.82f, stiffness = 520f)
+        val widthSpec = if (isLiquidGlass) {
+            when {
+                isExpanding -> LiquidGlassPhysics.expandWidth(refreshRateHz, bouncy)
+                isCollapsing || isDismissToIdle -> LiquidGlassPhysics.collapseWidth(refreshRateHz, bouncy)
+                else -> LiquidGlassPhysics.switchDimension(refreshRateHz, bouncy)
+            }
+        } else {
+            when {
+                !bouncy -> spring<Float>(dampingRatio = 0.92f, stiffness = 540f)
+                isExpanding -> spring<Float>(dampingRatio = 0.78f, stiffness = 460f)
+                isCollapsing -> spring<Float>(dampingRatio = 0.84f, stiffness = 520f)
+                isDismissToIdle -> spring<Float>(dampingRatio = 0.86f, stiffness = 500f)
+                isSwitch -> spring<Float>(dampingRatio = 0.86f, stiffness = 480f)
+                else -> spring<Float>(dampingRatio = 0.82f, stiffness = 520f)
+            }
         }
-        val heightSpec = when {
-            !bouncy -> spring<Float>(dampingRatio = 0.92f, stiffness = 540f)
-            !isExpanding && !isCollapsing && specialSlot == SpecialIslandSlot.IDLE_NOTIFS ->
-                spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
-            isExpanding -> spring<Float>(dampingRatio = 0.78f, stiffness = 460f)
-            isCollapsing -> spring<Float>(dampingRatio = 0.84f, stiffness = 520f)
-            isDismissToIdle -> spring<Float>(dampingRatio = 0.86f, stiffness = 500f)
-            isSwitch -> spring<Float>(dampingRatio = 0.86f, stiffness = 480f)
-            else -> spring<Float>(dampingRatio = 0.82f, stiffness = 520f)
+        val heightSpec = if (isLiquidGlass) {
+            when {
+                isExpanding -> LiquidGlassPhysics.expandHeight(refreshRateHz, bouncy)
+                isCollapsing || isDismissToIdle -> LiquidGlassPhysics.collapseHeight(refreshRateHz, bouncy)
+                else -> LiquidGlassPhysics.switchDimension(refreshRateHz, bouncy)
+            }
+        } else {
+            when {
+                !bouncy -> spring<Float>(dampingRatio = 0.92f, stiffness = 540f)
+                !isExpanding && !isCollapsing && specialSlot == SpecialIslandSlot.IDLE_NOTIFS ->
+                    spring<Float>(dampingRatio = 0.88f, stiffness = 460f)
+                isExpanding -> spring<Float>(dampingRatio = 0.78f, stiffness = 460f)
+                isCollapsing -> spring<Float>(dampingRatio = 0.84f, stiffness = 520f)
+                isDismissToIdle -> spring<Float>(dampingRatio = 0.86f, stiffness = 500f)
+                isSwitch -> spring<Float>(dampingRatio = 0.86f, stiffness = 480f)
+                else -> spring<Float>(dampingRatio = 0.82f, stiffness = 520f)
+            }
         }
         launch { widthAnim.animateTo(targetWidth.value, animationSpec = widthSpec) }
         launch { heightAnim.animateTo(targetHeight.value, animationSpec = heightSpec) }
@@ -872,37 +966,81 @@ fun DynamicIslandEngineView(
         launch { shiftXAnim.animateTo(shiftXDp, animationSpec = widthSpec) }
     }
 
-    val pressScaleState = animateFloatAsState(
-        targetValue = if ((isTouchedDown || externalPressed) && targetVisible) 0.965f else 1.0f,
-        animationSpec = if (!isHardwareScreenOn || animatorScale <= 0f) {
-            snap()
-        } else if (appearance.bounceEnabled) {
-            spring(dampingRatio = 0.74f, stiffness = 540f)
-        } else {
-            spring(dampingRatio = 0.90f, stiffness = 540f)
-        },
-        label = "pressScale"
+    val isPressedActive = (isTouchedDown || externalPressed) && targetVisible
+    val isHoldSquishActive = isLiquidGlass && isHoldTracking && !isAnySpecialOpen && targetVisible
+    val targetPressScaleX = when {
+        isHoldSquishActive -> 1.038f
+        isPressedActive && isLiquidGlass -> 0.962f
+        isPressedActive -> 0.965f
+        else -> 1.0f
+    }
+    val targetPressScaleY = when {
+        isHoldSquishActive -> 0.952f
+        isPressedActive && isLiquidGlass -> 0.912f
+        isPressedActive -> 0.965f
+        else -> 1.0f
+    }
+    val pressAnimSpec = if (!isHardwareScreenOn || animatorScale <= 0f) {
+        snap()
+    } else if (isLiquidGlass) {
+        LiquidGlassPhysics.pressScale(appearance.bounceEnabled)
+    } else if (appearance.bounceEnabled) {
+        spring(dampingRatio = 0.74f, stiffness = 540f)
+    } else {
+        spring(dampingRatio = 0.90f, stiffness = 540f)
+    }
+    val pressScaleXState = animateFloatAsState(
+        targetValue = targetPressScaleX,
+        animationSpec = pressAnimSpec,
+        label = "pressScaleX"
+    )
+    val pressScaleYState = animateFloatAsState(
+        targetValue = targetPressScaleY,
+        animationSpec = pressAnimSpec,
+        label = "pressScaleY"
     )
 
-    // Subtle volume-preserving capsule micro-flex (kept gentle so 120Hz switching never wobbles)
+    // Volume-preserving capsule micro-flex (extra fluid liquid stretch/squish on Liquid Glass)
     val jiggleAnim = remember { Animatable(0f) }
     var jiggleInitialized by remember { mutableStateOf(false) }
-    val jiggleSignature = remember(effectiveExpanded, specialSlot != SpecialIslandSlot.NONE) {
-        "$effectiveExpanded|${specialSlot != SpecialIslandSlot.NONE}"
+    val jiggleSignature = remember(
+        effectiveExpanded,
+        specialSlot != SpecialIslandSlot.NONE,
+        if (isLiquidGlass) (primaryActivity?.id ?: "IDLE") else ""
+    ) {
+        "$effectiveExpanded|${specialSlot != SpecialIslandSlot.NONE}|${if (isLiquidGlass) (primaryActivity?.id ?: "IDLE") else ""}"
     }
-    LaunchedEffect(jiggleSignature, animatorScale, appearance.bounceEnabled, isHardwareScreenOn) {
+    var prevJiggleExpanded by remember { mutableStateOf(effectiveExpanded) }
+    LaunchedEffect(jiggleSignature, animatorScale, appearance.bounceEnabled, isHardwareScreenOn, isLiquidGlass) {
         if (!jiggleInitialized) {
             jiggleInitialized = true
+            prevJiggleExpanded = effectiveExpanded
             return@LaunchedEffect
         }
+        val expandChanged = prevJiggleExpanded != effectiveExpanded
+        prevJiggleExpanded = effectiveExpanded
         if (animatorScale <= 0f || !appearance.bounceEnabled || !isHardwareScreenOn) {
             jiggleAnim.snapTo(0f)
             return@LaunchedEffect
         }
-        jiggleAnim.snapTo(if (effectiveExpanded) 0.24f else -0.18f)
+        val impulse = if (isLiquidGlass) {
+            when {
+                expandChanged && effectiveExpanded -> 0.56f
+                expandChanged && !effectiveExpanded -> -0.44f
+                else -> 0.34f
+            }
+        } else {
+            if (effectiveExpanded) 0.24f else -0.18f
+        }
+        val jiggleSpec = if (isLiquidGlass) {
+            LiquidGlassPhysics.jiggle(refreshRateHz)
+        } else {
+            spring(dampingRatio = motionDamping, stiffness = motionStiffness)
+        }
+        jiggleAnim.snapTo(impulse)
         jiggleAnim.animateTo(
             targetValue = 0f,
-            animationSpec = spring(dampingRatio = motionDamping, stiffness = motionStiffness)
+            animationSpec = jiggleSpec
         )
     }
 
@@ -933,6 +1071,8 @@ fun DynamicIslandEngineView(
     val anyDragging = targetVisible && (isExternalDragging || isInternalDragging)
     val dragAnimSpec = if (anyDragging || !isHardwareScreenOn || animatorScale <= 0f) {
         snap<Float>()
+    } else if (isLiquidGlass) {
+        LiquidGlassPhysics.dragReturn(refreshRateHz)
     } else {
         spring(dampingRatio = motionDamping, stiffness = motionStiffness)
     }
@@ -943,7 +1083,7 @@ fun DynamicIslandEngineView(
     var appliedWakeEpoch by remember { mutableIntStateOf(wakeEpoch) }
     val awaitingWakeSnap = wakeEpoch != appliedWakeEpoch
     val punchCollapseAnim = remember { Animatable(if (targetVisible) 0f else 1f) }
-    LaunchedEffect(wakeEpoch, targetVisible, animatorScale, isHardwareScreenOn) {
+    LaunchedEffect(wakeEpoch, targetVisible, animatorScale, isHardwareScreenOn, isLiquidGlass) {
         val wokeNow = wakeEpoch != appliedWakeEpoch
         appliedWakeEpoch = wakeEpoch
         if (!isHardwareScreenOn || animatorScale <= 0f) {
@@ -965,12 +1105,16 @@ fun DynamicIslandEngineView(
         if (targetVisible) {
             punchCollapseAnim.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.78f, stiffness = 350f)
+                animationSpec = if (isLiquidGlass) LiquidGlassPhysics.appear() else spring(dampingRatio = 0.78f, stiffness = 350f)
             )
         } else {
             punchCollapseAnim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 300, easing = CubicBezierEasing(0.32f, 0f, 0.12f, 1f))
+                animationSpec = if (isLiquidGlass) {
+                    LiquidGlassPhysics.hide()
+                } else {
+                    tween(durationMillis = 300, easing = CubicBezierEasing(0.32f, 0f, 0.12f, 1f))
+                }
             )
         }
     }
@@ -1191,7 +1335,11 @@ fun DynamicIslandEngineView(
     // Keep base pill surface identical to Idle across compact/expanded so user's chosen theme never washes out
     // The capsule itself stays opaque black for the familiar Dynamic Island silhouette.
     // Theme and app accents continue through the rim and aura layers.
-    val pillSurfaceColor = Color.Black
+    val pillSurfaceColor = if (isLiquidGlass) {
+        if (effectiveExpanded) Color(0xB80E131B) else Color(0xC210151E)
+    } else {
+        Color.Black
+    }
     val animatedSurfaceState = animateColorAsState(targetValue = pillSurfaceColor, animationSpec = colorMorphSpec, label = "surfaceMorph")
 
     val topBevelColors = remember(theme, customAccent) {
@@ -1278,14 +1426,20 @@ fun DynamicIslandEngineView(
         }
     }
     val bubbleSplitAnim = remember { Animatable(if (shouldShowBubble) 1f else 0f) }
-    LaunchedEffect(shouldShowBubble, animatorScale, wakeEpoch, isHardwareScreenOn) {
+    LaunchedEffect(shouldShowBubble, animatorScale, wakeEpoch, isHardwareScreenOn, isLiquidGlass) {
         if (!isHardwareScreenOn || animatorScale <= 0f) {
             bubbleSplitAnim.snapTo(if (shouldShowBubble) 1f else 0f)
             if (!shouldShowBubble) cachedSecondary = null
         } else if (shouldShowBubble) {
-            bubbleSplitAnim.animateTo(1f, spring(dampingRatio = 0.60f, stiffness = 430f))
+            bubbleSplitAnim.animateTo(
+                1f,
+                if (isLiquidGlass) LiquidGlassPhysics.bubbleSplit() else spring(dampingRatio = 0.60f, stiffness = 430f)
+            )
         } else {
-            bubbleSplitAnim.animateTo(0f, tween(durationMillis = 175, easing = FastOutLinearInEasing))
+            bubbleSplitAnim.animateTo(
+                0f,
+                if (isLiquidGlass) LiquidGlassPhysics.bubbleMerge() else tween(durationMillis = 175, easing = FastOutLinearInEasing)
+            )
             cachedSecondary = null
         }
     }
@@ -1323,10 +1477,11 @@ fun DynamicIslandEngineView(
                 )
             }
             .graphicsLayer {
-                val press = pressScaleState.value
                 val jiggle = jiggleAnim.value
-                scaleX = (press * (1f + jiggle * 0.032f)).coerceIn(0.86f, 1.12f)
-                scaleY = (press * (1f - jiggle * 0.028f)).coerceIn(0.86f, 1.12f)
+                val jX = if (isLiquidGlass) 0.056f else 0.032f
+                val jY = if (isLiquidGlass) 0.048f else 0.028f
+                scaleX = (pressScaleXState.value * (1f + jiggle * jX)).coerceIn(0.84f, 1.15f)
+                scaleY = (pressScaleYState.value * (1f - jiggle * jY)).coerceIn(0.84f, 1.15f)
                 transformOrigin = TransformOrigin(0.5f, 0.20f)
             },
         content = {
@@ -1374,6 +1529,50 @@ fun DynamicIslandEngineView(
                         alpha = computeOuterPunchAlpha(p) * (1f - dismissFade)
                         clip = shapeTracked.isFinite()
                         shape = dynamicPillShape
+
+                        val effect = if (isLiquidGlass &&
+                            view.isHardwareAccelerated &&
+                            isHardwareScreenOn &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            liquidGlassEffectHolder is LiquidGlassRenderEffectHolder &&
+                            p < 0.85f &&
+                            size.width > 2f &&
+                            size.height > 2f
+                        ) {
+                            val heightT = computeHeightFraction(p)
+                            val elasticH = computeElasticHeightDelta(
+                                isQuickDialDragging = isQuickDialDragging,
+                                quickDialDyDp = quickDialDyDp,
+                                effectiveExpanded = effectiveExpanded,
+                                smoothDragY = smoothDragYState.value
+                            )
+                            val normalH = (heightAnim.value + elasticH).coerceAtLeast(28f)
+                            val normalR = radiusAnim.value.coerceIn(6f, normalH / 2f)
+                            val renderH = lerpScalar(normalH, holeHeightDp, heightT)
+                            val renderR = lerpScalar(normalR, holeSizeDp / 2f, heightT).coerceIn(0f, renderH / 2f)
+                            val rp = liquidRippleProgress.value.coerceIn(0f, 1f)
+                            val rAmp = if (rp >= 0.995f) 0f else (1f - rp) * (1f - rp)
+                            val tNorm = liquidRippleTouchNormState.value
+                            val rimStrength = (rimOpacityScale.coerceAtLeast(0.35f) * 1.15f * (1f - p)).coerceIn(0f, 1.25f)
+                            liquidGlassEffectHolder.getOrUpdate(
+                                widthPx = size.width,
+                                heightPx = size.height,
+                                cornerRadiusPx = renderR * density,
+                                tiltX = tiltXProvider(),
+                                tiltY = tiltYProvider(),
+                                touchX = (tNorm.x * size.width).coerceIn(0f, size.width),
+                                touchY = (tNorm.y * size.height).coerceIn(0f, size.height),
+                                rippleProgress = rp,
+                                rippleAmp = rAmp,
+                                rimStrength = rimStrength,
+                                shimmerPhase = liquidShimmerPhaseState.value,
+                                tintColor = customAccent ?: animatedAccentState.value
+                            )
+                        } else {
+                            null
+                        }
+                        liquidAgslActiveFlag.active = effect != null
+                        renderEffect = effect
                     }
                     .drawBehind {
                         val p = if (awaitingWakeSnap) 1f else punchCollapseAnim.value.coerceIn(0f, 1f)
@@ -1416,6 +1615,14 @@ fun DynamicIslandEngineView(
                             rimAuraCache.lastCustomColor = customAccent != null
                             rimAuraCache.lastFlowScale = flowScale
                             rimAuraCache.rimBrush = when {
+                                isAnySpecialOpen && theme == IslandTheme.LIQUID_GLASS -> Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.78f),
+                                        drawAccent.copy(alpha = 0.44f),
+                                        drawSecondary.copy(alpha = 0.28f),
+                                        Color(0xFFBAE6FD).copy(alpha = 0.48f)
+                                    )
+                                )
                                 isAnySpecialOpen -> Brush.verticalGradient(
                                     colors = listOf(
                                         drawAccent.copy(alpha = 0.42f),
@@ -1438,6 +1645,15 @@ fun DynamicIslandEngineView(
                                 theme == IslandTheme.CLASSIC && customAccent == null -> Brush.verticalGradient(
                                     colors = listOf(Color(0x66FFFFFF), Color(0x2EFFFFFF), Color(0x18FFFFFF))
                                 )
+                                theme == IslandTheme.LIQUID_GLASS -> Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.84f),
+                                        (customAccent ?: Color(0xFFE0F2FE)).copy(alpha = 0.44f),
+                                        drawAccent.copy(alpha = if (customAccent != null) 0.42f else 0.22f),
+                                        Color(0xFFBAE6FD).copy(alpha = 0.38f),
+                                        Color.White.copy(alpha = 0.56f)
+                                    )
+                                )
                                 theme == IslandTheme.GLASS -> Brush.verticalGradient(
                                     colors = listOf(
                                         (customAccent ?: Color(0xFFCBD5E1)).copy(alpha = 0.36f),
@@ -1459,6 +1675,7 @@ fun DynamicIslandEngineView(
                             val auraAlpha = (0.14f * flowScale).coerceIn(0f, 0.18f)
                             rimAuraCache.auraColors = when (theme) {
                                 IslandTheme.GLASS -> listOf(drawAccent.copy(alpha = auraAlpha), Color.Transparent)
+                                IslandTheme.LIQUID_GLASS -> listOf(drawAccent.copy(alpha = auraAlpha * 0.90f), Color.Transparent)
                                 else -> listOf(drawAccent.copy(alpha = auraAlpha * 0.85f), Color.Transparent)
                             }
                         }
@@ -1482,10 +1699,38 @@ fun DynamicIslandEngineView(
                         }
 
                         drawRoundRect(
-                            color = if (p > 0.06f) Color.Black else animatedSurfaceState.value,
+                            color = if (p > 0.06f && !isLiquidGlass) Color.Black else animatedSurfaceState.value,
                             cornerRadius = corner
                         )
-                        if (appearance.topBevelEnabled && !isAnySpecialOpen && rimAlpha > 0.01f && theme == IslandTheme.GLASS) {
+                        if (isLiquidGlass && rimAlpha > 0.01f) {
+                            drawLiquidGlassSurfaceLayers(
+                                cache = liquidGlassBrushCache,
+                                corner = corner,
+                                accent = customAccent ?: drawAccent,
+                                expanded = effectiveExpanded,
+                                rimAlpha = rimAlpha,
+                                topBevelEnabled = appearance.topBevelEnabled,
+                                tiltX = tiltXProvider(),
+                                tiltY = tiltYProvider()
+                            )
+                            if (!liquidAgslActiveFlag.active) {
+                                val rp = liquidRippleProgress.value.coerceIn(0f, 1f)
+                                val rAmp = if (rp >= 0.995f) 0f else (1f - rp) * (1f - rp)
+                                if (rAmp > 0.004f) {
+                                    val tNorm = liquidRippleTouchNormState.value
+                                    drawLiquidGlassFallbackRipple(
+                                        touchPx = Offset(
+                                            (tNorm.x * size.width).coerceIn(0f, size.width),
+                                            (tNorm.y * size.height).coerceIn(0f, size.height)
+                                        ),
+                                        progress = rp,
+                                        amp = rAmp,
+                                        accent = customAccent ?: drawAccent,
+                                        corner = corner
+                                    )
+                                }
+                            }
+                        } else if (appearance.topBevelEnabled && !isAnySpecialOpen && rimAlpha > 0.01f && theme == IslandTheme.GLASS) {
                             drawRoundRect(
                                 brush = rimAuraCache.topBevelBrush,
                                 cornerRadius = corner,
@@ -1508,7 +1753,8 @@ fun DynamicIslandEngineView(
                                 (size.height - activeStroke.width).coerceAtLeast(1f)
                             )
                             val insetCorner = CornerRadius((renderR * density - strokeInset).coerceAtLeast(1f))
-                            val rimEffectiveAlpha = (rimAlpha * rimOpacityScale * 1.45f).coerceIn(0f, 1f)
+                            val rimMultiplier = if (isLiquidGlass) 1.55f else 1.45f
+                            val rimEffectiveAlpha = (rimAlpha * rimOpacityScale * rimMultiplier).coerceIn(0f, 1f)
                             drawRoundRect(
                                 brush = rimAuraCache.rimBrush,
                                 topLeft = insetTopLeft,
@@ -1530,9 +1776,18 @@ fun DynamicIslandEngineView(
                             }
                         }
                     }
-                    .pointerInput(primaryActivity?.id, isAnySpecialOpen) {
+                    .pointerInput(primaryActivity?.id, isAnySpecialOpen, isLiquidGlass) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (isLiquidGlass) {
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                liquidRippleTouchNormState.value = Offset(
+                                    (down.position.x / w).coerceIn(0f, 1f),
+                                    (down.position.y / h).coerceIn(0f, 1f)
+                                )
+                                liquidRippleTrigger += 1
+                            }
                             if (primaryActivity != null || isAnySpecialOpen) isTouchedDown = true
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -1920,13 +2175,14 @@ fun DynamicIslandEngineView(
                         alphaProvider = {
                             val p = if (awaitingWakeSnap) 1f else punchCollapseAnim.value.coerceIn(0f, 1f)
                             val innerAlpha = computeContentPunchAlpha(p)
-                            when {
+                            val baseAlpha = when {
                                 hasMediaBlurArt -> innerAlpha * 0.48f
                                 isIdlePill -> innerAlpha * (if (isIdleInteracting) 0.72f else 0.44f)
                                 isCompactPill -> innerAlpha * 0.48f
                                 isAnySpecialOpen -> innerAlpha * 0.88f
                                 else -> innerAlpha * 0.50f
                             }
+                            if (isLiquidGlass && !isAnySpecialOpen) baseAlpha * 0.58f else baseAlpha
                         },
                         primaryColorProvider = { animatedAccentState.value },
                         secondaryColorProvider = { animatedSecondaryState.value },
@@ -1962,7 +2218,74 @@ fun DynamicIslandEngineView(
                                 val sameActivity = initialState.activityId == targetState.activityId &&
                                     initialState.specialSlot == targetState.specialSlot
 
-                                val transform = when {
+                                val transform = if (isLiquidGlass) {
+                                    val cScale = LiquidGlassPhysics.contentScale()
+                                    val cFade = LiquidGlassPhysics.contentFade()
+                                    val cSlide = LiquidGlassPhysics.contentSlide()
+                                    when {
+                                        !fromExpanded && toExpanded -> {
+                                            (fadeIn(cFade) +
+                                                scaleIn(
+                                                    initialScale = 0.88f,
+                                                    transformOrigin = TransformOrigin(0.5f, 0.0f),
+                                                    animationSpec = cScale
+                                                )) togetherWith
+                                                (fadeOut(cFade) +
+                                                    scaleOut(
+                                                        targetScale = 0.94f,
+                                                        transformOrigin = TransformOrigin(0.5f, 0.0f),
+                                                        animationSpec = cScale
+                                                    ))
+                                        }
+                                        fromExpanded && !toExpanded -> {
+                                            (fadeIn(cFade) +
+                                                scaleIn(
+                                                    initialScale = 0.88f,
+                                                    animationSpec = cScale
+                                                )) togetherWith
+                                                (fadeOut(cFade) +
+                                                    scaleOut(
+                                                        targetScale = 0.90f,
+                                                        transformOrigin = TransformOrigin(0.5f, 0.0f),
+                                                        animationSpec = cScale
+                                                    ))
+                                        }
+                                        fromIdle && !toIdle -> {
+                                            (fadeIn(cFade) +
+                                                scaleIn(
+                                                    initialScale = 0.82f,
+                                                    animationSpec = cScale
+                                                )) togetherWith
+                                                fadeOut(cFade)
+                                        }
+                                        !fromIdle && toIdle -> {
+                                            fadeIn(cFade) togetherWith
+                                                (fadeOut(cFade) +
+                                                    scaleOut(
+                                                        targetScale = 0.82f,
+                                                        animationSpec = cScale
+                                                    ))
+                                        }
+                                        sameActivity || switchDir == 0 -> {
+                                            (fadeIn(cFade) +
+                                                scaleIn(
+                                                    initialScale = 0.92f,
+                                                    animationSpec = cScale
+                                                )) togetherWith
+                                                fadeOut(cFade)
+                                        }
+                                        else -> {
+                                            val enterDir = if (switchDir >= 0) 1 else -1
+                                            val slideFrac = if (targetState.uiMode == UiMode.COLLAPSED && initialState.uiMode == UiMode.COLLAPSED) 0.11f else 0.16f
+                                            (slideInHorizontally(animationSpec = cSlide) { fullW ->
+                                                enterDir * (fullW * slideFrac).roundToInt()
+                                            } + fadeIn(cFade) + scaleIn(initialScale = 0.94f, animationSpec = cScale)) togetherWith
+                                                (slideOutHorizontally(animationSpec = cSlide) { fullW ->
+                                                    -enterDir * (fullW * (slideFrac * 0.85f)).roundToInt()
+                                                } + fadeOut(cFade))
+                                        }
+                                    }
+                                } else when {
                                     // 1. Expanding downward cleanly without staggered empty frames
                                     !fromExpanded && toExpanded -> {
                                         (fadeIn(tween(140, easing = FastOutSlowInEasing)) +
@@ -2385,6 +2708,7 @@ fun DynamicIslandEngineView(
                     DetachedMinimalBubble(
                         activity = bubbleDisplay,
                         isScreenOn = isScreenOn,
+                        isLiquidGlass = isLiquidGlass,
                         onClick = {
                             switchTracker.pendingDir = 1
                             performIslandHaptic(view, appearance.hapticsEnabled, HapticFeedbackConstants.CLOCK_TICK)

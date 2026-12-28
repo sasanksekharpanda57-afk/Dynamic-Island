@@ -27,6 +27,7 @@ enum class IslandTheme(
 ) {
     CLASSIC("Classic", "Pure OLED black + crisp hairline", 0xFFE5E7EB, 0xFF6B7280, null),
     GLASS("Glass", "Sculpted smoky capsule + top bevel", 0xFFCBD5E1, 0xFF64748B, true),
+    LIQUID_GLASS("Liquid Glass", "Translucent curved glass, fluid springs & AGSL ripple", 0xFFE0F2FE, 0xFF7DD3FC, true),
     AURORA("Aurora", "Adaptive liquid flow synced to content", 0xFF818CF8, 0xFF38BDF8, true),
     STEALTH("Stealth", "Silent idle silhouette, clean active rim", 0xFF9CA3AF, 0xFF4B5563, false)
 }

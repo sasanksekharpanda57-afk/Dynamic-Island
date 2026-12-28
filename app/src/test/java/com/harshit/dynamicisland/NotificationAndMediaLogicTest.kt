@@ -672,7 +672,8 @@ class NotificationAndMediaLogicTest {
 
         // Curated clean theme presets + granular accent swatches expose valid metadata
         val themes = com.harshit.dynamicisland.state.IslandTheme.entries
-        assertEquals(4, themes.size)
+        assertEquals(5, themes.size)
+        assertTrue(themes.any { it == com.harshit.dynamicisland.state.IslandTheme.LIQUID_GLASS && it.label == "Liquid Glass" })
         assertTrue(themes.all { it.label.isNotBlank() && it.tagline.isNotBlank() })
         assertTrue(com.harshit.dynamicisland.state.PillAccentColor.entries.size >= 6)
     }
@@ -817,6 +818,24 @@ class NotificationAndMediaLogicTest {
                 theme = com.harshit.dynamicisland.state.IslandTheme.GLASS,
                 adaptiveGlow = true,
                 flowScale = 0.7f
+            )
+        )
+        assertFalse(
+            com.harshit.dynamicisland.ui.shouldEnableLiquidGlow(
+                isActiveSurface = false,
+                idleUnreadCount = 0,
+                theme = com.harshit.dynamicisland.state.IslandTheme.LIQUID_GLASS,
+                adaptiveGlow = true,
+                flowScale = 0.8f
+            )
+        )
+        assertTrue(
+            com.harshit.dynamicisland.ui.shouldEnableLiquidGlow(
+                isActiveSurface = true,
+                idleUnreadCount = 0,
+                theme = com.harshit.dynamicisland.state.IslandTheme.LIQUID_GLASS,
+                adaptiveGlow = true,
+                flowScale = 0.8f
             )
         )
 
