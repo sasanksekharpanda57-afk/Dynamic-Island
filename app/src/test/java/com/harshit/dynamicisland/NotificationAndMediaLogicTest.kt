@@ -1362,4 +1362,51 @@ class NotificationAndMediaLogicTest {
         assertEquals(LiveActivityExtractor.TransferDirection.NONE, transfer)
     }
 
+    @Test
+    fun testBraveMediaPinGatingAndEssentialSpaceNotesRoundTrip() {
+        assertTrue(
+            com.harshit.dynamicisland.feature.media.BraveMediaPinCache.shouldPinOnClear(
+                enabled = true,
+                activePkg = "com.brave.browser",
+                hasCached = true
+            )
+        )
+        assertFalse(
+            com.harshit.dynamicisland.feature.media.BraveMediaPinCache.shouldPinOnClear(
+                enabled = false,
+                activePkg = "com.brave.browser",
+                hasCached = true
+            )
+        )
+        assertFalse(
+            com.harshit.dynamicisland.feature.media.BraveMediaPinCache.shouldPinOnClear(
+                enabled = true,
+                activePkg = "com.spotify.music",
+                hasCached = true
+            )
+        )
+        assertFalse(
+            com.harshit.dynamicisland.feature.media.BraveMediaPinCache.shouldPinOnClear(
+                enabled = true,
+                activePkg = "com.brave.browser",
+                hasCached = false
+            )
+        )
+        assertTrue(com.harshit.dynamicisland.feature.media.BraveMediaPinCache.shouldClearForNewPackage("com.spotify.music"))
+        assertFalse(com.harshit.dynamicisland.feature.media.BraveMediaPinCache.shouldClearForNewPackage("com.brave.browser"))
+
+        assertNull(com.harshit.dynamicisland.feature.notes.EssentialSpaceNoteManager.sanitizeNoteText("   \n  "))
+        assertEquals("Buy coffee", com.harshit.dynamicisland.feature.notes.EssentialSpaceNoteManager.sanitizeNoteText("  Buy coffee  "))
+        val maxLen = com.harshit.dynamicisland.feature.notes.EssentialSpaceNoteManager.MAX_NOTE_LENGTH
+        assertEquals(maxLen, com.harshit.dynamicisland.feature.notes.EssentialSpaceNoteManager.sanitizeNoteText("x".repeat(maxLen + 50))!!.length)
+
+        val sample = listOf(
+            com.harshit.dynamicisland.feature.notes.EssentialQuickNote(id = "n1", text = "Call dentist at 4pm", createdAtMs = 1000L),
+            com.harshit.dynamicisland.feature.notes.EssentialQuickNote(id = "n2", text = "Pick up groceries", createdAtMs = 2000L)
+        )
+        val json = com.harshit.dynamicisland.feature.notes.EssentialSpaceNoteManager.serializeNotes(sample)
+        val parsed = com.harshit.dynamicisland.feature.notes.EssentialSpaceNoteManager.deserializeNotes(json)
+        assertEquals(sample, parsed)
+    }
+
 }

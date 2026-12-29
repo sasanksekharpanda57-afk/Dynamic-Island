@@ -1313,6 +1313,15 @@ private fun CutoutRadarScreen(
                             DarkChipFlowRow(listOf(0, 5, 10, 30), appearance.pausedMediaTimeoutMin, { if (it == 0) "Never" else "${it}m" }) {
                                 config.pausedMediaTimeoutMin = it
                             }
+                            Spacer(Modifier.height(10.dp))
+                            StudioToggleRow(
+                                "Persistent Brave Media Pin",
+                                "Keep Brave's last track pinned on pause or dismissal until closed",
+                                appearance.persistentBraveMediaPin,
+                                true
+                            ) {
+                                config.persistentBraveMediaPin = it
+                            }
                         }
                     }
                     StudioDivider(darkTheme = true)
@@ -1387,6 +1396,15 @@ private fun CutoutRadarScreen(
                     StudioDivider(darkTheme = true)
                     StudioToggleRow("Auto-Capture Clipboard", "Save copied links automatically (opt-in)", appearance.autoCaptureClipboard, true) {
                         config.autoCaptureClipboard = it
+                    }
+                    StudioDivider(darkTheme = true)
+                    StudioToggleRow(
+                        "Essential Space Quick-Note",
+                        "Compact offline reminder tile in Drop Shelf with 1-tap Share",
+                        appearance.essentialSpaceQuickNoteEnabled,
+                        true
+                    ) {
+                        config.essentialSpaceQuickNoteEnabled = it
                     }
                     StudioDivider(darkTheme = true)
                     Text("Focus Timer Duration", color = DarkInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)

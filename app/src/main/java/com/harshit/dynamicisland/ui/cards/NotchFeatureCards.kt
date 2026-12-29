@@ -421,6 +421,10 @@ fun DropShelfContent(
     cutoutBounds: CutoutBounds,
     items: List<ShelfItem>,
     hapticsEnabled: Boolean,
+    quickNoteEnabled: Boolean = false,
+    showQuickNoteEditor: Boolean = false,
+    onQuickNoteEditingChange: (Boolean) -> Unit = {},
+    onRequestInputFocus: (Boolean) -> Unit = {},
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -511,6 +515,17 @@ fun DropShelfContent(
         )
 
         Spacer(modifier = Modifier.height(5.dp))
+
+        if (quickNoteEnabled) {
+            EssentialSpaceQuickNoteTile(
+                isEditing = showQuickNoteEditor,
+                hapticsEnabled = hapticsEnabled,
+                onEditingChange = onQuickNoteEditingChange,
+                onRequestInputFocus = onRequestInputFocus,
+                onClosePanel = onClose
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+        }
 
         if (items.isEmpty()) {
             Box(

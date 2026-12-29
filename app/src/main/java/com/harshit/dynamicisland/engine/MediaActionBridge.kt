@@ -25,7 +25,7 @@ object MediaActionBridge {
     @Volatile
     var suppressedTrackKey: String? = null
 
-    fun play() {
+    fun play(context: Context? = null) {
         suppressedSessionToken = null
         suppressedTrackKey = null
         val controller = activeController
@@ -34,7 +34,12 @@ object MediaActionBridge {
                 controller.transportControls.play()
             } catch (e: Exception) {
                 Log.e(TAG, "play failed", e)
+                if (controller.packageName == com.harshit.dynamicisland.feature.media.BraveMediaPinCache.BRAVE_PACKAGE_NAME) {
+                    com.harshit.dynamicisland.feature.media.BraveMediaPinCache.resumeBravePlayback(context)
+                }
             }
+        } else if (com.harshit.dynamicisland.feature.media.BraveMediaPinCache.isPinnedActive) {
+            com.harshit.dynamicisland.feature.media.BraveMediaPinCache.resumeBravePlayback(context)
         } else {
             toggleSimulatedPlayState(true)
         }
@@ -53,7 +58,7 @@ object MediaActionBridge {
         }
     }
 
-    fun togglePlayPause() {
+    fun togglePlayPause(context: Context? = null) {
         suppressedSessionToken = null
         suppressedTrackKey = null
         val controller = activeController
@@ -62,8 +67,10 @@ object MediaActionBridge {
             if (state == PlaybackState.STATE_PLAYING) {
                 pause()
             } else {
-                play()
+                play(context)
             }
+        } else if (com.harshit.dynamicisland.feature.media.BraveMediaPinCache.isPinnedActive) {
+            com.harshit.dynamicisland.feature.media.BraveMediaPinCache.resumeBravePlayback(context)
         } else {
             val current = IslandController.getDefault().primaryActivity
             if (current != null && current.kind == ActivityKind.MEDIA) {
@@ -113,6 +120,7 @@ object MediaActionBridge {
     }
 
     fun stopAndClose(activityId: String = "media_active", trackKey: String? = null) {
+        com.harshit.dynamicisland.feature.media.BraveMediaPinCache.clear()
         val controller = activeController
         suppressedSessionToken = controller?.sessionToken
         suppressedTrackKey = trackKey

@@ -88,7 +88,9 @@ class MediaSessionTracker(
             visualBuildJob = null
         } else {
             val timeoutMin = IslandConfig.getInstance(context).appearanceFlow.value.pausedMediaTimeoutMin
-            if (isPausedSessionExpired(false, pausedSinceElapsedMs, SystemClock.elapsedRealtime(), timeoutMin)) {
+            val keepBravePinned = isBravePinEnabled() &&
+                (activeController?.packageName == BraveMediaPinCache.BRAVE_PACKAGE_NAME || BraveMediaPinCache.isPinnedActive)
+            if (!keepBravePinned && isPausedSessionExpired(false, pausedSinceElapsedMs, SystemClock.elapsedRealtime(), timeoutMin)) {
                 clearActiveSession()
             } else {
                 refresh()
@@ -96,7 +98,35 @@ class MediaSessionTracker(
         }
     }
 
+    private fun isBravePinEnabled(): Boolean {
+        return IslandConfig.getInstance(context).appearanceFlow.value.persistentBraveMediaPin
+    }
+
+    private fun pinBraveOrClear(activePkg: String? = activeController?.packageName) {
+        val enabled = isBravePinEnabled()
+        val entry = BraveMediaPinCache.cached
+        if (entry != null && BraveMediaPinCache.shouldPinOnClear(enabled, activePkg, true)) {
+            visualBuildJob?.cancel()
+            visualBuildJob = null
+            pausedExpiryJob?.cancel()
+            pausedExpiryJob = null
+            pausedSinceElapsedMs = 0L
+            detachCallback()
+            activeController = null
+            visualCache = null
+            metadataDirty = true
+            BraveMediaPinCache.isPinnedActive = true
+            MediaActionBridge.activeController = null
+            MediaActionBridge.activePackageName = BraveMediaPinCache.BRAVE_PACKAGE_NAME
+            MediaActionBridge.activeLaunchIntent = entry.launchIntent
+            islandController.postActivity(BraveMediaPinCache.buildPinnedActivity(entry))
+            return
+        }
+        clearActiveSession()
+    }
+
     fun start() {
+        BraveMediaPinCache.init(context)
         try {
             val mm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
             mediaSessionManager = mm
@@ -187,25 +217,30 @@ class MediaSessionTracker(
         notificationArtCache.remove(pkg)
         notificationLaunchCache.remove(pkg)
         if (activeController?.packageName == pkg) {
-            clearActiveSession()
+            pinBraveOrClear(pkg)
             refresh()
         }
     }
 
     private fun onSessionsUpdated(controllers: List<MediaController>?) {
         if (!IslandConfig.getInstance(context).appearanceFlow.value.enableMedia) {
+            BraveMediaPinCache.clear()
             clearActiveSession()
             return
         }
         if (controllers.isNullOrEmpty()) {
-            clearActiveSession()
+            pinBraveOrClear()
             return
         }
 
         val selected = selectPrimaryController(controllers)
         if (selected == null) {
-            clearActiveSession()
+            pinBraveOrClear()
             return
+        }
+
+        if (selected.packageName != BraveMediaPinCache.BRAVE_PACKAGE_NAME) {
+            BraveMediaPinCache.onOtherMediaAppActive(selected.packageName)
         }
 
         if (activeController?.sessionToken != selected.sessionToken) {
@@ -227,7 +262,7 @@ class MediaSessionTracker(
 
                 override fun onSessionDestroyed() {
                     if (activeController?.sessionToken == selected.sessionToken) {
-                        clearActiveSession()
+                        pinBraveOrClear(selected.packageName)
                         refresh()
                     }
                 }
@@ -274,6 +309,7 @@ class MediaSessionTracker(
         activeController = null
         visualCache = null
         metadataDirty = true
+        BraveMediaPinCache.isPinnedActive = false
         MediaActionBridge.activeController = null
         MediaActionBridge.activePackageName = null
         MediaActionBridge.activeLaunchIntent = null
@@ -314,7 +350,8 @@ class MediaSessionTracker(
             delay(remainingDelay)
             val ctrl = activeController
             val playingNow = ctrl?.playbackState?.state == PlaybackState.STATE_PLAYING
-            if (!playingNow) {
+            val keepBrave = isBravePinEnabled() && ctrl?.packageName == BraveMediaPinCache.BRAVE_PACKAGE_NAME
+            if (!playingNow && !keepBrave) {
                 clearActiveSession()
             }
         }
@@ -322,6 +359,7 @@ class MediaSessionTracker(
 
     private fun publishFromController(mediaController: MediaController) {
         if (!IslandConfig.getInstance(context).appearanceFlow.value.enableMedia) {
+            BraveMediaPinCache.clear()
             clearActiveSession()
             return
         }
@@ -330,7 +368,7 @@ class MediaSessionTracker(
         val stateCode = playbackState?.state ?: PlaybackState.STATE_NONE
 
         if (stateCode == PlaybackState.STATE_STOPPED || stateCode == PlaybackState.STATE_NONE) {
-            clearActiveSession()
+            pinBraveOrClear(mediaController.packageName)
             return
         }
 
@@ -449,7 +487,7 @@ class MediaSessionTracker(
             val latestPlayback = mediaController.playbackState ?: playbackState
             val latestStateCode = latestPlayback?.state ?: stateCode
             if (latestStateCode == PlaybackState.STATE_STOPPED || latestStateCode == PlaybackState.STATE_NONE) {
-                clearActiveSession()
+                pinBraveOrClear(pkg)
                 return@launch
             }
             emitMediaActivity(
@@ -486,6 +524,26 @@ class MediaSessionTracker(
         val speed = playbackState?.playbackSpeed ?: if (isPlaying) 1f else 0f
         val lastUpdateElapsed = playbackState?.lastPositionUpdateTime ?: SystemClock.elapsedRealtime()
         val actionsMask = playbackState?.actions ?: 0L
+
+        if (pkg == BraveMediaPinCache.BRAVE_PACKAGE_NAME && isBravePinEnabled()) {
+            BraveMediaPinCache.capture(
+                controller = mediaController,
+                title = rawTitle,
+                artist = artist,
+                album = album,
+                appName = visuals.appLabel,
+                albumArt = visuals.scaledArt,
+                ambientArt = visuals.ambientArt,
+                appIcon = visuals.appIcon,
+                primaryAccent = visuals.primaryAccent,
+                secondaryAccent = visuals.secondaryAccent,
+                durationMs = durationMs,
+                positionMs = positionMs,
+                launchIntent = launchPi
+            )
+        } else if (pkg != BraveMediaPinCache.BRAVE_PACKAGE_NAME) {
+            BraveMediaPinCache.onOtherMediaAppActive(pkg)
+        }
 
         val payload = MediaPayload(
             title = rawTitle,

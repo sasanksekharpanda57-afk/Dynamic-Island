@@ -298,6 +298,23 @@ fun MediaDropdownContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (com.harshit.dynamicisland.feature.media.BraveMediaPinCache.isPinnedCardDisplayed(media?.packageName)) {
+                        Spacer(Modifier.width(5.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0x33FB923C))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "PINNED",
+                                color = Color(0xFFFDBA74),
+                                fontSize = 7.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            )
+                        }
+                    }
                 }
             },
             rightContent = {
@@ -483,7 +500,7 @@ fun MediaDropdownContent(
             IconButton(
                 onClick = {
                     performIslandHaptic(view, hapticsEnabled, HapticFeedbackConstants.KEYBOARD_TAP)
-                    MediaActionBridge.togglePlayPause()
+                    MediaActionBridge.togglePlayPause(context)
                 },
                 modifier = Modifier
                     .size(40.dp)

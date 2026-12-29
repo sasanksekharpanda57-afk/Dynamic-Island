@@ -145,6 +145,8 @@ data class IslandAppearanceSettings(
     val enableBluetoothAlerts: Boolean = true,
     val enableDeveloperAdbBadges: Boolean = false,
     val autoCaptureClipboard: Boolean = false,
+    val persistentBraveMediaPin: Boolean = false,
+    val essentialSpaceQuickNoteEnabled: Boolean = false,
     val focusTimerMinutes: Int = 25,
     val timerSoundEnabled: Boolean = true,
     val onboardingCompleted: Boolean = false,
@@ -579,6 +581,25 @@ class IslandConfig private constructor(context: Context) {
             transform = { it.copy(autoCaptureClipboard = value) }
         )
 
+    var persistentBraveMediaPin: Boolean
+        get() = _appearanceFlow.value.persistentBraveMediaPin
+        set(value) {
+            updateAppearance(
+                prefEdit = { putBoolean("persistent_brave_media_pin", value) },
+                transform = { it.copy(persistentBraveMediaPin = value) }
+            )
+            if (!value) {
+                com.harshit.dynamicisland.feature.media.BraveMediaPinCache.onFeatureDisabled()
+            }
+        }
+
+    var essentialSpaceQuickNoteEnabled: Boolean
+        get() = _appearanceFlow.value.essentialSpaceQuickNoteEnabled
+        set(value) = updateAppearance(
+            prefEdit = { putBoolean("essential_space_quick_note_enabled", value) },
+            transform = { it.copy(essentialSpaceQuickNoteEnabled = value) }
+        )
+
     var focusTimerMinutes: Int
         get() = _appearanceFlow.value.focusTimerMinutes
         set(value) {
@@ -842,6 +863,8 @@ class IslandConfig private constructor(context: Context) {
             enableBluetoothAlerts = prefs.getBoolean("enable_bluetooth_alerts", true),
             enableDeveloperAdbBadges = prefs.getBoolean("enable_dev_adb_badges", false),
             autoCaptureClipboard = prefs.getBoolean("auto_capture_clipboard", false),
+            persistentBraveMediaPin = prefs.getBoolean("persistent_brave_media_pin", false),
+            essentialSpaceQuickNoteEnabled = prefs.getBoolean("essential_space_quick_note_enabled", false),
             focusTimerMinutes = prefs.getInt("focus_timer_minutes", 25).coerceIn(1, 180),
             timerSoundEnabled = prefs.getBoolean("timer_sound_enabled", true),
             onboardingCompleted = prefs.getBoolean("onboarding_completed", false),
@@ -954,6 +977,8 @@ class IslandConfig private constructor(context: Context) {
                 put("enableBluetoothAlerts", a.enableBluetoothAlerts)
                 put("enableDeveloperAdbBadges", a.enableDeveloperAdbBadges)
                 put("autoCaptureClipboard", a.autoCaptureClipboard)
+                put("persistentBraveMediaPin", a.persistentBraveMediaPin)
+                put("essentialSpaceQuickNoteEnabled", a.essentialSpaceQuickNoteEnabled)
                 put("focusTimerMinutes", a.focusTimerMinutes)
                 put("timerSoundEnabled", a.timerSoundEnabled)
             }
@@ -1042,6 +1067,8 @@ class IslandConfig private constructor(context: Context) {
                 enableBluetoothAlerts = aObj.optBoolean("enableBluetoothAlerts", true)
                 enableDeveloperAdbBadges = aObj.optBoolean("enableDeveloperAdbBadges", false)
                 autoCaptureClipboard = aObj.optBoolean("autoCaptureClipboard", false)
+                persistentBraveMediaPin = aObj.optBoolean("persistentBraveMediaPin", false)
+                essentialSpaceQuickNoteEnabled = aObj.optBoolean("essentialSpaceQuickNoteEnabled", false)
                 focusTimerMinutes = aObj.optInt("focusTimerMinutes", 25)
                 timerSoundEnabled = aObj.optBoolean("timerSoundEnabled", true)
             }

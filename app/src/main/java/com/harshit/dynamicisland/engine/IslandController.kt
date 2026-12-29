@@ -598,7 +598,7 @@ class IslandController(
         _dropShelfState.value = DropShelfState(isOpen = true)
         shelfAutoHideJob = scope.launch {
             delay(8500L)
-            if (_dropShelfState.value.isOpen) closeDropShelf()
+            if (_dropShelfState.value.isOpen && !_isInputFocused.value) closeDropShelf()
         }
         scope.launch { mutex.withLock { syncTimersWithUiStateLocked() } }
     }

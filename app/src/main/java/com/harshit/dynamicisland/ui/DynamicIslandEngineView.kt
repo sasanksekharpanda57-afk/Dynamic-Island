@@ -419,7 +419,9 @@ private fun resolvePillSlotGeometry(
     cutoutOffsetDp: Float = 0f,
     hasCarouselDots: Boolean = false,
     idlePeekExpandedKey: String? = null,
-    screenWidthDp: Int = 392
+    screenWidthDp: Int = 392,
+    quickNoteEnabled: Boolean = false,
+    showQuickNoteEditor: Boolean = false
 ): PillSlotGeometry {
     val maxExpandedWidthDp = (screenWidthDp - 16).coerceIn(272, 352)
     return when {
@@ -436,10 +438,15 @@ private fun resolvePillSlotGeometry(
         )
         specialSlot == SpecialIslandSlot.DROP_SHELF -> {
             val visibleRows = specialCount.coerceIn(0, 3)
-            val h = if (visibleRows == 0) 110 else (80 + visibleRows * 42)
+            val baseH = if (visibleRows == 0) 110 else (80 + visibleRows * 42)
+            val quickNoteExtra = if (quickNoteEnabled) {
+                if (showQuickNoteEditor) 112 else 50
+            } else {
+                0
+            }
             PillSlotGeometry(
                 width = maxExpandedWidthDp.dp,
-                height = h.dp,
+                height = (baseH + quickNoteExtra).dp,
                 radius = (dimensions.cornerRadius + 14).dp.coerceIn(24.dp, 30.dp)
             )
         }
@@ -855,9 +862,21 @@ fun DynamicIslandEngineView(
     var showInlineReplyBox by remember(primaryActivity?.id, uiMode, isAnySpecialOpen, isPrivacyRedacted) {
         mutableStateOf(false)
     }
+    var showQuickNoteEditor by remember(specialSlot, appearance.essentialSpaceQuickNoteEnabled, isPrivacyRedacted) {
+        mutableStateOf(false)
+    }
 
-    LaunchedEffect(uiMode, primaryActivity?.id, showInlineReplyBox, isAnySpecialOpen, isPrivacyRedacted) {
-        if (isPrivacyRedacted || isAnySpecialOpen || uiMode != UiMode.EXPANDED || primaryActivity?.kind != ActivityKind.NOTIFICATION || !showInlineReplyBox) {
+    LaunchedEffect(uiMode, primaryActivity?.id, showInlineReplyBox, showQuickNoteEditor, specialSlot, isAnySpecialOpen, isPrivacyRedacted, appearance.essentialSpaceQuickNoteEnabled) {
+        val replyCanFocus = !isPrivacyRedacted &&
+            !isAnySpecialOpen &&
+            uiMode == UiMode.EXPANDED &&
+            primaryActivity?.kind == ActivityKind.NOTIFICATION &&
+            showInlineReplyBox
+        val quickNoteCanFocus = !isPrivacyRedacted &&
+            specialSlot == SpecialIslandSlot.DROP_SHELF &&
+            appearance.essentialSpaceQuickNoteEnabled &&
+            showQuickNoteEditor
+        if (!replyCanFocus && !quickNoteCanFocus) {
             if (isInputFocused) onRequestInputFocus(false)
         }
     }
@@ -881,7 +900,9 @@ fun DynamicIslandEngineView(
         cutoutOffsetDp = cutoutBounds.centerOffsetDp,
         hasCarouselDots = showCarouselDots,
         idlePeekExpandedKey = idlePeekState.expandedKey,
-        screenWidthDp = screenWidthDp
+        screenWidthDp = screenWidthDp,
+        quickNoteEnabled = appearance.essentialSpaceQuickNoteEnabled,
+        showQuickNoteEditor = showQuickNoteEditor
     )
     val targetWidth = targetGeometry.width
     val targetHeight = targetGeometry.height
@@ -1833,7 +1854,11 @@ fun DynamicIslandEngineView(
                             when (specialSlot) {
                                 SpecialIslandSlot.QUICK_DIAL -> onCloseQuickDial()
                                 SpecialIslandSlot.APP_ARC -> onCloseArc()
-                                SpecialIslandSlot.DROP_SHELF -> onCloseShelf()
+                                SpecialIslandSlot.DROP_SHELF -> {
+                                    showQuickNoteEditor = false
+                                    onRequestInputFocus(false)
+                                    onCloseShelf()
+                                }
                                 SpecialIslandSlot.EDGE_SCRUBBER -> onCloseScrubber()
                                 SpecialIslandSlot.IDLE_NOTIFS -> onCloseIdlePeek()
                                 SpecialIslandSlot.TORCH_CONTROL -> onCloseTorchControl()
@@ -2382,7 +2407,9 @@ fun DynamicIslandEngineView(
                             cutoutOffsetDp = cutoutBounds.centerOffsetDp,
                             hasCarouselDots = showCarouselDots,
                             idlePeekExpandedKey = idlePeekState.expandedKey,
-                            screenWidthDp = screenWidthDp
+                            screenWidthDp = screenWidthDp,
+                            quickNoteEnabled = appearance.essentialSpaceQuickNoteEnabled,
+                            showQuickNoteEditor = showQuickNoteEditor
                         )
 
                         Box(
@@ -2423,7 +2450,18 @@ fun DynamicIslandEngineView(
                                         cutoutBounds = cutoutBounds,
                                         items = shelfItems,
                                         hapticsEnabled = appearance.hapticsEnabled,
-                                        onClose = onCloseShelf
+                                        quickNoteEnabled = appearance.essentialSpaceQuickNoteEnabled,
+                                        showQuickNoteEditor = showQuickNoteEditor,
+                                        onQuickNoteEditingChange = { editing ->
+                                            showQuickNoteEditor = editing
+                                            if (!editing) onRequestInputFocus(false)
+                                        },
+                                        onRequestInputFocus = onRequestInputFocus,
+                                        onClose = {
+                                            showQuickNoteEditor = false
+                                            onRequestInputFocus(false)
+                                            onCloseShelf()
+                                        }
                                     )
                                 }
                                 key.specialSlot == SpecialIslandSlot.EDGE_SCRUBBER -> {
