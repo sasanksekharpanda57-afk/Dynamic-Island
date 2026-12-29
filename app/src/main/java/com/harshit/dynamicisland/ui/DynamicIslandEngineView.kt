@@ -66,6 +66,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -103,6 +105,7 @@ import com.harshit.dynamicisland.feature.motion.GyroMotionTracker
 import com.harshit.dynamicisland.feature.notifications.NotificationExtractor
 import com.harshit.dynamicisland.feature.shelf.ShelfItem
 import com.harshit.dynamicisland.feature.switcher.AppSwitcherHelper
+import com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher
 import com.harshit.dynamicisland.feature.switcher.SwitchAppInfo
 import com.harshit.dynamicisland.feature.utilities.BuiltInUtilitiesManager
 import com.harshit.dynamicisland.state.IslandAppearanceSettings
@@ -126,6 +129,8 @@ import com.harshit.dynamicisland.ui.cards.MediaDualWingContent
 import com.harshit.dynamicisland.ui.cards.NotificationDropdownContent
 import com.harshit.dynamicisland.ui.cards.NotificationDualWingContent
 import com.harshit.dynamicisland.ui.cards.OngoingCallDropdownContent
+import com.harshit.dynamicisland.ui.cards.PopupDragPreviewBadge
+import com.harshit.dynamicisland.ui.cards.PopupDragState
 import com.harshit.dynamicisland.ui.cards.QuickDialDockContent
 import com.harshit.dynamicisland.ui.cards.QuickDialGalaxyBackdrop
 import com.harshit.dynamicisland.ui.cards.ScannerLaunchDualWingContent
@@ -865,6 +870,13 @@ fun DynamicIslandEngineView(
     var showQuickNoteEditor by remember(specialSlot, appearance.essentialSpaceQuickNoteEnabled, isPrivacyRedacted) {
         mutableStateOf(false)
     }
+    var popupDragState by remember { mutableStateOf(PopupDragState()) }
+    val rootWindowPosState = remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(specialSlot, appearance.appArcPopupDragEnabled) {
+        if (specialSlot != SpecialIslandSlot.APP_ARC || !appearance.appArcPopupDragEnabled) {
+            popupDragState = PopupDragState()
+        }
+    }
 
     LaunchedEffect(uiMode, primaryActivity?.id, showInlineReplyBox, showQuickNoteEditor, specialSlot, isAnySpecialOpen, isPrivacyRedacted, appearance.essentialSpaceQuickNoteEnabled) {
         val replyCanFocus = !isPrivacyRedacted &&
@@ -1465,8 +1477,12 @@ fun DynamicIslandEngineView(
         }
     }
 
+    Box(
+        modifier = modifier.onGloballyPositioned { rootWindowPosState.value = it.positionInWindow() },
+        contentAlignment = Alignment.TopCenter
+    ) {
     Layout(
-        modifier = modifier
+        modifier = Modifier
             .offset {
                 val p = if (awaitingWakeSnap) 1f else punchCollapseAnim.value.coerceIn(0f, 1f)
                 val widthT = computeWidthFraction(p)
@@ -2440,8 +2456,23 @@ fun DynamicIslandEngineView(
                                         tiltYProvider = tiltYProvider,
                                         isScreenOn = isScreenOn,
                                         hapticsEnabled = appearance.hapticsEnabled,
+                                        popupDragEnabled = appearance.appArcPopupDragEnabled,
+                                        rootWindowPosProvider = { rootWindowPosState.value },
+                                        onPopupDragStateChange = { popupDragState = it },
+                                        onLaunchPopupApp = { app ->
+                                            popupDragState = PopupDragState()
+                                            onCloseArc()
+                                            FreeformPopupLauncher.launchInPopupView(
+                                                context = context,
+                                                packageName = app.packageName,
+                                                cutoutBottomDp = cutoutBounds.bottomDp
+                                            )
+                                        },
                                         onLaunchApp = onLaunchArcApp,
-                                        onClose = onCloseArc
+                                        onClose = {
+                                            popupDragState = PopupDragState()
+                                            onCloseArc()
+                                        }
                                     )
                                 }
                                 key.specialSlot == SpecialIslandSlot.DROP_SHELF -> {
@@ -2787,6 +2818,15 @@ fun DynamicIslandEngineView(
                 val by = ((mainPlaceable.height - bubblePlaceable.height) / 2).coerceAtLeast(0)
                 bubblePlaceable.placeRelative(bx, by)
             }
+        }
+    }
+        if (popupDragState.app != null && specialSlot == SpecialIslandSlot.APP_ARC && appearance.appArcPopupDragEnabled) {
+            PopupDragPreviewBadge(
+                state = popupDragState,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .zIndex(10f)
+            )
         }
     }
 }

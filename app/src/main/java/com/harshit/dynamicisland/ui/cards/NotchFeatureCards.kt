@@ -72,6 +72,8 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -90,6 +92,7 @@ import com.harshit.dynamicisland.feature.shelf.DropShelfManager
 import com.harshit.dynamicisland.feature.shelf.ShelfItem
 import com.harshit.dynamicisland.feature.shelf.ShelfItemKind
 import com.harshit.dynamicisland.feature.switcher.AppSwitcherHelper
+import com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher
 import com.harshit.dynamicisland.feature.switcher.SwitchAppInfo
 import com.harshit.dynamicisland.ui.CutoutSplitRow
 import com.harshit.dynamicisland.ui.components.performIslandHaptic
@@ -118,6 +121,10 @@ fun AppSwitcherArcContent(
     tiltYProvider: () -> Float,
     isScreenOn: Boolean = true,
     hapticsEnabled: Boolean,
+    popupDragEnabled: Boolean = false,
+    rootWindowPosProvider: () -> Offset = { Offset.Zero },
+    onPopupDragStateChange: (PopupDragState) -> Unit = {},
+    onLaunchPopupApp: (SwitchAppInfo) -> Unit = {},
     onLaunchApp: (SwitchAppInfo) -> Unit,
     onClose: () -> Unit
 ) {
@@ -125,9 +132,14 @@ fun AppSwitcherArcContent(
     val density = LocalDensity.current.density
     val apps = arcState.apps
     var pinnedHoverIdx by remember(arcState.isPinned, apps.size) { mutableStateOf<Int?>(null) }
+    var activePopupDragApp by remember(popupDragEnabled) { mutableStateOf<SwitchAppInfo?>(null) }
+    var activePopupThreshold by remember(popupDragEnabled) { mutableStateOf(false) }
     val hoveredIdx = if (arcState.isDragging) arcState.hoveredIndex else pinnedHoverIdx
     val hoveredApp = hoveredIdx?.let { apps.getOrNull(it) }
     val currentLaunch by rememberUpdatedState(onLaunchApp)
+    val currentLaunchPopup by rememberUpdatedState(onLaunchPopupApp)
+    val currentPopupDragChange by rememberUpdatedState(onPopupDragStateChange)
+    val currentRootPosProvider by rememberUpdatedState(rootWindowPosProvider)
     val arcCurvePath = remember { Path() }
     val arcRailBrush = remember {
         Brush.horizontalGradient(
@@ -294,14 +306,94 @@ fun AppSwitcherArcContent(
                         label = "arcAppScale"
                     )
                     val iconBmp = rememberSafeImageBitmap(app.icon)
+                    var iconWindowOrigin by remember(app.packageName) { mutableStateOf(Offset.Zero) }
+                    var lastPopupDragEndMs by remember(app.packageName) { androidx.compose.runtime.mutableLongStateOf(0L) }
+                    val isBeingDraggedForPopup = activePopupDragApp?.packageName == app.packageName
+                    val dragModifier = if (popupDragEnabled) {
+                        Modifier
+                            .onGloballyPositioned { iconWindowOrigin = it.positionInWindow() }
+                            .pointerInput(app.packageName, hapticsEnabled) {
+                                val slopPx = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    var totalDx = 0f
+                                    var totalDy = 0f
+                                    var draggingPopup = false
+                                    var thresholdCrossed = false
+
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                        if (change == null || !change.pressed) {
+                                            if (draggingPopup) {
+                                                val dyDp = (totalDy / density).coerceAtLeast(0f)
+                                                lastPopupDragEndMs = android.os.SystemClock.uptimeMillis()
+                                                activePopupDragApp = null
+                                                activePopupThreshold = false
+                                                currentPopupDragChange(PopupDragState())
+                                                if (FreeformPopupLauncher.shouldTriggerPopupOnRelease(dyDp)) {
+                                                    performIslandHaptic(view, hapticsEnabled, HapticFeedbackConstants.CONFIRM)
+                                                    currentLaunchPopup(app)
+                                                }
+                                            }
+                                            break
+                                        }
+
+                                        val delta = change.position - change.previousPosition
+                                        totalDx += delta.x
+                                        totalDy += delta.y
+
+                                        if (!draggingPopup) {
+                                            if (totalDy > slopPx && totalDy > abs(totalDx) * 1.15f) {
+                                                draggingPopup = true
+                                                activePopupDragApp = app
+                                            } else if (abs(totalDx) > slopPx * 1.1f && abs(totalDx) > abs(totalDy) * 1.15f) {
+                                                break
+                                            }
+                                        }
+
+                                        if (draggingPopup) {
+                                            change.consume()
+                                            val dyDp = (totalDy / density).coerceAtLeast(0f)
+                                            val crossed = FreeformPopupLauncher.shouldTriggerPopupOnRelease(dyDp)
+                                            if (crossed != thresholdCrossed) {
+                                                performIslandHaptic(
+                                                    view,
+                                                    hapticsEnabled,
+                                                    HapticFeedbackConstants.CLOCK_TICK
+                                                )
+                                                thresholdCrossed = crossed
+                                                activePopupThreshold = crossed
+                                            }
+                                            val fingerInRoot = (iconWindowOrigin + change.position) - currentRootPosProvider()
+                                            currentPopupDragChange(
+                                                PopupDragState(
+                                                    app = app,
+                                                    fingerInRootPx = fingerInRoot,
+                                                    dragDeltaYDp = dyDp,
+                                                    thresholdReached = crossed
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    } else {
+                        Modifier
+                    }
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .offset(y = arcDropDp.dp)
+                            .then(dragModifier)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
                             ) {
+                                if (android.os.SystemClock.uptimeMillis() - lastPopupDragEndMs < 250L) {
+                                    return@clickable
+                                }
                                 performIslandHaptic(view, hapticsEnabled, HapticFeedbackConstants.CONFIRM)
                                 onLaunchApp(app)
                             },
@@ -311,11 +403,16 @@ fun AppSwitcherArcContent(
                             modifier = Modifier
                                 .size(44.dp)
                                 .graphicsLayer {
-                                    scaleX = scale
-                                    scaleY = scale
+                                    val dragScale = if (isBeingDraggedForPopup) 1.14f else scale
+                                    scaleX = dragScale
+                                    scaleY = dragScale
                                     translationX = tiltXProvider() * 3.5f * density
                                     translationY = tiltYProvider() * 2.5f * density
-                                    alpha = if (hoveredIdx != null && !isHovered) 0.62f else 1f
+                                    alpha = when {
+                                        activePopupDragApp != null && !isBeingDraggedForPopup -> 0.45f
+                                        hoveredIdx != null && !isHovered -> 0.62f
+                                        else -> 1f
+                                    }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -340,8 +437,12 @@ fun AppSwitcherArcContent(
                                         .size(38.dp)
                                         .clip(CircleShape)
                                         .border(
-                                            width = if (isHovered) 1.5.dp else 0.7.dp,
-                                            color = if (isHovered) Color(app.accentColorArgb) else Color.White.copy(alpha = 0.16f),
+                                            width = if (isHovered || isBeingDraggedForPopup) 1.5.dp else 0.7.dp,
+                                            color = when {
+                                                isBeingDraggedForPopup && activePopupThreshold -> Color(0xFF7DD3FC)
+                                                isHovered || isBeingDraggedForPopup -> Color(app.accentColorArgb)
+                                                else -> Color.White.copy(alpha = 0.16f)
+                                            },
                                             shape = CircleShape
                                         )
                                 )
@@ -368,9 +469,9 @@ fun AppSwitcherArcContent(
 
                         Text(
                             text = app.label,
-                            color = if (isHovered) Color.White else Color(0xFFD4D4DC),
+                            color = if (isHovered || isBeingDraggedForPopup) Color.White else Color(0xFFD4D4DC),
                             fontSize = 9.5.sp,
-                            fontWeight = if (isHovered) FontWeight.SemiBold else FontWeight.Medium,
+                            fontWeight = if (isHovered || isBeingDraggedForPopup) FontWeight.SemiBold else FontWeight.Medium,
                             style = TextStyle(
                                 shadow = Shadow(
                                     color = Color.Black.copy(alpha = 0.90f),
@@ -394,13 +495,16 @@ fun AppSwitcherArcContent(
         ) {
             Text(
                 text = when {
+                    activePopupDragApp != null && activePopupThreshold -> "Release for Pop-up View"
+                    activePopupDragApp != null -> "Drag further down for Pop-up View"
                     (arcState.isDragging || pinnedHoverIdx != null) && hoveredApp != null -> "Release to open ${hoveredApp.label}"
                     arcState.isDragging -> "Slide onto an app or release to pin"
+                    popupDragEnabled -> "Tap to open · Drag down for Pop-up View"
                     else -> "Tap or slide across any app to switch"
                 },
-                color = if (hoveredApp != null) Color(0xFF7DD3FC) else Color(0xFFA1A1AA),
+                color = if (hoveredApp != null || (activePopupDragApp != null && activePopupThreshold)) Color(0xFF7DD3FC) else Color(0xFFA1A1AA),
                 fontSize = 9.5.sp,
-                fontWeight = if (hoveredApp != null) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (hoveredApp != null || activePopupDragApp != null) FontWeight.SemiBold else FontWeight.Normal,
                 style = TextStyle(
                     shadow = Shadow(color = Color.Black.copy(alpha = 0.9f), offset = Offset(0f, 1f), blurRadius = 5f)
                 ),

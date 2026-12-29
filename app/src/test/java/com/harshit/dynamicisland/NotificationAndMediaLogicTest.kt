@@ -1409,4 +1409,32 @@ class NotificationAndMediaLogicTest {
         assertEquals(sample, parsed)
     }
 
+    @Test
+    fun testFreeformPopupBoundsAndThreshold() {
+        val bounds = com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher.computePopupBounds(
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            cutoutBottomPx = 110
+        )
+        assertEquals(864, bounds.width)
+        assertEquals(1320, bounds.height)
+        assertEquals(108, bounds.left)
+        assertTrue(bounds.top >= 110)
+        assertTrue(bounds.bottom <= 2400)
+
+        // Ensure short screens never push floating bounds above cutout or past bottom
+        val compactBounds = com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher.computePopupBounds(
+            screenWidthPx = 720,
+            screenHeightPx = 600,
+            cutoutBottomPx = 180
+        )
+        assertTrue(compactBounds.top >= 198)
+        assertTrue(compactBounds.bottom <= 600)
+
+        assertFalse(com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher.shouldTriggerPopupOnRelease(40f))
+        assertFalse(com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher.shouldTriggerPopupOnRelease(95.9f))
+        assertTrue(com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher.shouldTriggerPopupOnRelease(96f))
+        assertTrue(com.harshit.dynamicisland.feature.switcher.FreeformPopupLauncher.shouldTriggerPopupOnRelease(140f))
+    }
+
 }

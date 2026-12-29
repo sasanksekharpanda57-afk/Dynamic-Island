@@ -1282,6 +1282,22 @@ private fun CutoutRadarScreen(
                         darkTheme = true,
                         onClick = onOpenArcAppPicker
                     )
+                    StudioDivider(darkTheme = true)
+                    StudioToggleRow(
+                        title = "Drag to Pop-up View (Experimental)",
+                        subtitle = "Hold & drag an App Arc icon downward to open in a floating window",
+                        checked = appearance.appArcPopupDragEnabled,
+                        darkTheme = true
+                    ) {
+                        config.appArcPopupDragEnabled = it
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "If apps still open fullscreen: Developer Options → Enable freeform windows & Force activities to be resizable, then restart.",
+                        color = DarkMuted,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
+                    )
                     if (!hasUsageAccess) {
                         Spacer(Modifier.height(8.dp))
                         StudioActionRow(

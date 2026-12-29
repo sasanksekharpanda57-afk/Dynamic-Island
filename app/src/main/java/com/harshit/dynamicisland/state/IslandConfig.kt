@@ -147,6 +147,7 @@ data class IslandAppearanceSettings(
     val autoCaptureClipboard: Boolean = false,
     val persistentBraveMediaPin: Boolean = false,
     val essentialSpaceQuickNoteEnabled: Boolean = false,
+    val appArcPopupDragEnabled: Boolean = false,
     val focusTimerMinutes: Int = 25,
     val timerSoundEnabled: Boolean = true,
     val onboardingCompleted: Boolean = false,
@@ -600,6 +601,13 @@ class IslandConfig private constructor(context: Context) {
             transform = { it.copy(essentialSpaceQuickNoteEnabled = value) }
         )
 
+    var appArcPopupDragEnabled: Boolean
+        get() = _appearanceFlow.value.appArcPopupDragEnabled
+        set(value) = updateAppearance(
+            prefEdit = { putBoolean("app_arc_popup_drag_enabled", value) },
+            transform = { it.copy(appArcPopupDragEnabled = value) }
+        )
+
     var focusTimerMinutes: Int
         get() = _appearanceFlow.value.focusTimerMinutes
         set(value) {
@@ -865,6 +873,7 @@ class IslandConfig private constructor(context: Context) {
             autoCaptureClipboard = prefs.getBoolean("auto_capture_clipboard", false),
             persistentBraveMediaPin = prefs.getBoolean("persistent_brave_media_pin", false),
             essentialSpaceQuickNoteEnabled = prefs.getBoolean("essential_space_quick_note_enabled", false),
+            appArcPopupDragEnabled = prefs.getBoolean("app_arc_popup_drag_enabled", false),
             focusTimerMinutes = prefs.getInt("focus_timer_minutes", 25).coerceIn(1, 180),
             timerSoundEnabled = prefs.getBoolean("timer_sound_enabled", true),
             onboardingCompleted = prefs.getBoolean("onboarding_completed", false),
@@ -979,6 +988,7 @@ class IslandConfig private constructor(context: Context) {
                 put("autoCaptureClipboard", a.autoCaptureClipboard)
                 put("persistentBraveMediaPin", a.persistentBraveMediaPin)
                 put("essentialSpaceQuickNoteEnabled", a.essentialSpaceQuickNoteEnabled)
+                put("appArcPopupDragEnabled", a.appArcPopupDragEnabled)
                 put("focusTimerMinutes", a.focusTimerMinutes)
                 put("timerSoundEnabled", a.timerSoundEnabled)
             }
@@ -1069,6 +1079,7 @@ class IslandConfig private constructor(context: Context) {
                 autoCaptureClipboard = aObj.optBoolean("autoCaptureClipboard", false)
                 persistentBraveMediaPin = aObj.optBoolean("persistentBraveMediaPin", false)
                 essentialSpaceQuickNoteEnabled = aObj.optBoolean("essentialSpaceQuickNoteEnabled", false)
+                appArcPopupDragEnabled = aObj.optBoolean("appArcPopupDragEnabled", false)
                 focusTimerMinutes = aObj.optInt("focusTimerMinutes", 25)
                 timerSoundEnabled = aObj.optBoolean("timerSoundEnabled", true)
             }
